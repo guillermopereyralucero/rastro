@@ -31,6 +31,7 @@ mano para probar los tres casos de forma determinista. Coste: cero.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -139,7 +140,9 @@ class Resumir(beam.DoFn):
 
     def process(
         self,
-        elemento: tuple[int, list[float]],
+        # `Iterable` y no `list`: es lo que entrega `GroupByKey`. Desde Beam 2.78 la
+        # anotacion se comprueba al montar el pipeline, y con `list` el montaje falla.
+        elemento: tuple[int, Iterable[float]],
         ventana=beam.DoFn.WindowParam,
         panel=beam.DoFn.PaneInfoParam,
     ):
