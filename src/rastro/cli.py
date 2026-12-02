@@ -820,6 +820,11 @@ def _politica(args) -> Politica:
     Con `--desde AAAA-MM-DD` se hace carga historica. Tenerla detras de una
     opcion explicita no es pereza: una carga de un ano son unas 850 peticiones,
     y eso es una decision que se toma a proposito, no por omision.
+
+    Sin `--desde`, ese inicio **se mueve con el reloj**, y por eso solo arranca
+    los indicadores sin marca: a los que ya la tienen no les hace de suelo
+    (`inicio_movil`). Si se lo hiciera, una parada de mas de 48 horas dejaria
+    sin cargar el hueco entre la marca y "ahora menos 48 horas".
     """
     desde = (
         datetime.fromisoformat(args.desde).replace(tzinfo=UTC)
@@ -831,6 +836,7 @@ def _politica(args) -> Politica:
         horas_revisables=args.horas_revisables,
         dias_por_tramo=args.dias_por_tramo,
         max_peticiones=args.max_peticiones,
+        inicio_movil=not args.desde,
     )
 
 
@@ -917,32 +923,86 @@ def _ingesta(args) -> int:
 
     total = 0
     publicadas = 0
-    for peticion in plan.peticiones:
-        medidas = api.valores(peticion.indicador_id, peticion.ventana)
-        guardar(medidas)
-        # Primero se guarda y despues se publica. Si se publicara antes, un fallo al
-        # guardar dejaria el flujo con medidas que no estan en la tabla, y las dos
-        # rutas -que existen justo para dar el mismo numero- empezarian a discrepar.
-        publicadas += publicar(medidas)
-        total += len(medidas)
-        # La marca solo avanza cuando la ventana esta escrita: si el proceso
-        # muere a mitad, la proxima ejecucion la repite entera en lugar de
-        # dejar un hueco que nadie volveria a pedir.
-        avanzar_con(marca, peticion.indicador_id, peticion.ventana)
-        print(f"  {peticion.indicador_id:>7}  {peticion.ventana}  {len(medidas)} puntos")
+    fallos: list[str] = []
+    con_fallo: set[int] = set()
+    tope: str | None = None
+    try:
+        for peticion in plan.peticiones:
+            if peticion.indicador_id in con_fallo:
+                # Ya fallo una ventana anterior de este indicador. Pedir las siguientes
+                # y avanzar la marca con ellas convertiria la que fallo en un hueco que
+                # nadie volveria a pedir, porque la marca no retrocede. Se queda para
+                # la proxima ejecucion, que empezara justo en la ventana que fallo.
+                print(
+                    f"  {peticion.indicador_id:>7}  {peticion.ventana}  "
+                    "se deja para la proxima: fallo una ventana anterior"
+                )
+                continue
+            try:
+                medidas = api.valores(peticion.indicador_id, peticion.ventana)
+            except PresupuestoAgotado as err:
+                # El tope es el diseno, no un fallo: se para aqui, pero lo pedido
+                # hasta ahora se guarda y se audita igual.
+                tope = str(err)
+                break
+            except ErrorESIOS as err:
+                # Un indicador que falla no deja sin datos a los que van detras: se
+                # anota, se sigue, y la ejecucion devuelve error al final.
+                con_fallo.add(peticion.indicador_id)
+                fallos.append(str(err))
+                print(f"  {peticion.indicador_id:>7}  {peticion.ventana}  FALLO: {err}")
+                continue
+            guardar(medidas)
+            # Primero se guarda y despues se publica. Si se publicara antes, un fallo al
+            # guardar dejaria el flujo con medidas que no estan en la tabla, y las dos
+            # rutas -que existen justo para dar el mismo numero- empezarian a discrepar.
+            publicadas += publicar(medidas)
+            total += len(medidas)
+            # La marca solo avanza cuando la ventana esta escrita: si el proceso
+            # muere a mitad, la proxima ejecucion la repite entera en lugar de
+            # dejar un hueco que nadie volveria a pedir.
+            avanzar_con(marca, peticion.indicador_id, peticion.ventana)
+            print(f"  {peticion.indicador_id:>7}  {peticion.ventana}  {len(medidas)} puntos")
+    except Exception:
+        # Un fallo que no es de ESIOS (al guardar en BigQuery, al publicar) corta la
+        # ejecucion con su traza, pero la auditoria de lo que si se pidio se guarda
+        # antes. Sin ella, `control.peticiones` solo veria las ejecuciones sin fallos.
+        # Si la auditoria tambien falla, se avisa y sale el error original, que es el
+        # que explica lo que paso.
+        try:
+            _guardar_auditoria(args, api.registro)
+        except Exception as err_auditoria:
+            print(f"tampoco se pudo guardar la auditoria: {err_auditoria}", file=sys.stderr)
+        raise
 
     print(f"\n{total} puntos en {donde}\n")
     if args.publicar_en_tema:
         print(f"publicadas        : {publicadas} en el tema {args.publicar_en_tema}\n")
     print(api.registro.resumen())
 
-    if args.destino == "bigquery":
-        from .ingesta.bigquery import AlmacenPeticiones
+    # Siempre, tambien con fallos: es justo cuando mas falta hace saber que paso.
+    _guardar_auditoria(args, api.registro)
 
-        escritas = AlmacenPeticiones(proyecto=args.proyecto).guardar(api.registro)
-        print(f"\nauditoria         : {escritas} filas en control.peticiones")
-
+    if tope:
+        print(f"\nTope alcanzado: {tope}", file=sys.stderr)
+    if fallos:
+        print(f"\nERROR de ESIOS en {len(fallos)} ventana(s):", file=sys.stderr)
+        for fallo in fallos:
+            print(f"  {fallo}", file=sys.stderr)
+        return 4
     return 0
+
+
+def _guardar_auditoria(args, registro) -> None:
+    """Vuelca el registro de peticiones en `control.peticiones`, si el destino es
+    BigQuery. En local no hay tabla de auditoria: el resumen ya sale por pantalla."""
+    if args.destino != "bigquery":
+        return
+
+    from .ingesta.bigquery import AlmacenPeticiones
+
+    escritas = AlmacenPeticiones(proyecto=args.proyecto).guardar(registro)
+    print(f"\nauditoria         : {escritas} filas en control.peticiones")
 
 
 def _publicador(args):

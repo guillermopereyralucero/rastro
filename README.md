@@ -87,7 +87,7 @@ source .venv/Scripts/activate      # Windows con Git Bash
 # source .venv/bin/activate        # Linux y macOS
 pip install -e ".[dev]"
 
-pytest                             # 190 tests, ninguno toca la red
+pytest                             # 199 tests, ninguno toca la red
 rastro buscar eolica               # busca en el catálogo local
 ```
 
@@ -656,7 +656,7 @@ cloudbuild.yaml          # compila en la nube; sin Docker local
 evals/                   # el banco de 31 preguntas y la instantánea del grafo
 docs/                    # la anomalía, la puesta en marcha y el seguimiento
 flowcrack/               # el registro de decisiones
-tests/                   # 190, ninguno con red
+tests/                   # 199, ninguno con red
 ```
 
 El planificador no hace red: entra estado y sale un plan. Por eso se puede

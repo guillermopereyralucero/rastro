@@ -98,6 +98,62 @@ def test_nunca_se_pide_nada_anterior_al_inicio_historico():
     assert all(p.ventana.inicio >= ORIGEN for p in plan.peticiones)
 
 
+# --- una parada larga no deja huecos --------------------------------
+
+
+def test_sin_desde_una_parada_de_mas_de_48_horas_no_deja_hueco():
+    """La linea de ordenes sin `--desde` pone el inicio en "ahora menos 48 h".
+
+    Si ese inicio hiciera de suelo para un indicador con marca, tras cinco dias
+    parada la ingesta saltaria de la marca a "ahora menos 48 h" y el tramo de en
+    medio no se cargaria nunca: la marca avanzaria por encima de el.
+    """
+    marca_en = AHORA - timedelta(days=5)
+    marca = MarcaDeAguaMemoria({551: marca_en})
+    movil = politica(
+        inicio_historico=AHORA - timedelta(hours=48), inicio_movil=True, dias_por_tramo=1
+    )
+
+    plan = planificar([551], marca, movil, AHORA)
+
+    assert plan.total_peticiones == 5
+    assert plan.peticiones[0].ventana.inicio == marca_en
+    assert plan.peticiones[-1].ventana.fin == AHORA
+    for anterior, siguiente in zip(plan.peticiones, plan.peticiones[1:], strict=False):
+        assert anterior.ventana.fin == siguiente.ventana.inicio
+
+
+def test_sin_desde_y_al_dia_se_repiden_las_48_horas_de_siempre():
+    """Quitar el suelo movil no cambia nada cuando la ingesta va al dia."""
+    marca = MarcaDeAguaMemoria({551: AHORA - timedelta(hours=1)})
+    movil = politica(inicio_historico=AHORA - timedelta(hours=48), inicio_movil=True)
+
+    plan = planificar([551], marca, movil, AHORA)
+
+    assert plan.total_peticiones == 1
+    assert plan.peticiones[0].ventana.inicio == AHORA - timedelta(hours=48)
+
+
+def test_sin_desde_un_indicador_sin_marca_sigue_arrancando_en_el_inicio():
+    """El inicio movil sigue siendo el arranque de lo que nunca se ha cargado."""
+    inicio = AHORA - timedelta(hours=48)
+    movil = politica(inicio_historico=inicio, inicio_movil=True)
+
+    plan = planificar([551], MarcaDeAguaMemoria(), movil, AHORA)
+
+    assert plan.peticiones[0].ventana.inicio == inicio
+
+
+def test_con_desde_el_inicio_sigue_siendo_suelo_aunque_la_marca_quede_por_debajo():
+    """Un `--desde` explicito es una decision, no un reloj: se respeta siempre."""
+    marca = MarcaDeAguaMemoria({551: ORIGEN - timedelta(days=3)})
+
+    plan = planificar([551], marca, politica(), AHORA)
+
+    assert plan.peticiones[0].ventana.inicio == ORIGEN
+    assert all(p.ventana.inicio >= ORIGEN for p in plan.peticiones)
+
+
 # --- "salvo lo que se sabe que ha podido cambiar" -------------------
 
 

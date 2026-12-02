@@ -8,6 +8,12 @@ on:
     branches: [main]
   pull_request:
 
+# Permisos minimos para todos los trabajos: leer el codigo y nada mas. Lo que un
+# trabajo necesite de mas se declara solo en ese trabajo, para que no lo hereden
+# los demas ni dependa de lo que tenga el repositorio por defecto.
+permissions:
+  contents: read
+
 jobs:
   pruebas:
     runs-on: ubuntu-latest

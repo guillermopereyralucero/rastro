@@ -47,6 +47,15 @@ class Politica:
     max_peticiones: int = 50
     """Tope de peticiones por ejecucion. Es el freno de mano."""
 
+    inicio_movil: bool = False
+    """Si `inicio_historico` no es una fecha elegida sino "ahora menos la
+    ventana revisable", que es lo que pone la linea de ordenes sin `--desde`.
+
+    Un inicio asi se mueve con el reloj, y por eso solo vale para arrancar un
+    indicador que nunca se ha cargado. Si hiciera tambien de suelo para los que
+    ya tienen marca, una parada de mas de `horas_revisables` dejaria entre la
+    marca y ese suelo un hueco que no se cargaria nunca."""
+
     def __post_init__(self) -> None:
         if self.inicio_historico.tzinfo is None:
             raise ValueError("inicio_historico debe llevar zona horaria (UTC)")
@@ -184,10 +193,19 @@ def _desde_donde(
 
     El `max` final es el suelo del proyecto: por debajo del inicio historico no
     se pide nada, pase lo que pase con la configuracion.
+
+    **Salvo si el inicio es movil** (`Politica.inicio_movil`, la linea de
+    ordenes sin `--desde`). Entonces el inicio es "ahora menos la ventana
+    revisable" y no un suelo elegido: aplicarlo a un indicador con marca tras
+    una parada larga saltaria por encima de la marca y dejaria sin cargar,
+    para siempre, el hueco que promete cubrir la regla 2.
     """
     if marca is None:
         return politica.inicio_historico
-    return max(politica.inicio_historico, min(marca, frontera_revisable))
+    desde = min(marca, frontera_revisable)
+    if politica.inicio_movil:
+        return desde
+    return max(politica.inicio_historico, desde)
 
 
 def _trocear(ventana: Ventana, dias: int) -> list[Ventana]:
